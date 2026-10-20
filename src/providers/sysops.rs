@@ -65,11 +65,17 @@ pub fn run(op: SysOp) {
             }
         }
         SysOp::ToggleMute => audio::toggle_mute(),
-        SysOp::EmptyRecycleBin => unsafe {
-            use windows::Win32::UI::Shell::{SHEmptyRecycleBinW, SHERB_NOSOUND};
-            // Without SHERB_NOCONFIRMATION Windows asks first.
-            let _ = SHEmptyRecycleBinW(None, windows::core::PCWSTR::null(), SHERB_NOSOUND);
-        },
+        // On its own thread: the confirmation dialog and the deletion block
+        // the caller, which would freeze the launcher's UI thread mid-hide.
+        SysOp::EmptyRecycleBin => {
+            std::thread::spawn(|| unsafe {
+                use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+                use windows::Win32::UI::Shell::{SHEmptyRecycleBinW, SHERB_NOSOUND};
+                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+                // Without SHERB_NOCONFIRMATION Windows asks first.
+                let _ = SHEmptyRecycleBinW(None, windows::core::PCWSTR::null(), SHERB_NOSOUND);
+            });
+        }
     }
 }
 

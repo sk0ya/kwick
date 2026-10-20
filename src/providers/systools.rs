@@ -223,6 +223,15 @@ pub fn scan() -> Vec<Item> {
     finish(&mut env, "環境変数の編集", "environment variables env");
     items.push(env);
 
+    // Shell namespace folder; its icon comes from the shell by ID list.
+    let mut bin = Item::new(
+        "ゴミ箱",
+        "ゴミ箱を開く",
+        Action::Open("shell:RecycleBinFolder".into()),
+    );
+    finish(&mut bin, "ゴミ箱", "recycle bin trash ごみ箱 くずかご");
+    items.push(bin);
+
     let mut settings = Item::new("設定", "Windows の設定", Action::Open("ms-settings:".into()));
     finish(&mut settings, "設定", "settings ms-settings");
     items.push(settings);
