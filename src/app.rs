@@ -289,6 +289,37 @@ fn note(ui: &mut egui::Ui, text: &str) {
     ui.label(egui::RichText::new(text).weak().size(11.0));
 }
 
+/// Bottom inner margin of `Frame::central_panel`.
+const PANEL_MARGIN: f32 = 8.0;
+
+/// The window has no title bar: this strip across its top moves it.
+/// Show it before the other panels so it spans the full width.
+fn grip_bar(ctx: &egui::Context) {
+    let fill = ctx.style().visuals.panel_fill;
+    egui::TopBottomPanel::top("kwick-grip")
+        .exact_height(14.0)
+        .show_separator_line(false)
+        .frame(egui::Frame::new().fill(fill))
+        .show(ctx, |ui| {
+            let rect = ui.max_rect();
+            let response = ui.interact(rect, ui.id().with("drag"), egui::Sense::drag());
+            if response.drag_started_by(egui::PointerButton::Primary) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+            let visuals = ui.visuals();
+            let color = if response.hovered() || response.dragged() {
+                visuals.widgets.hovered.fg_stroke.color
+            } else {
+                visuals.weak_text_color()
+            };
+            let handle = egui::Rect::from_center_size(rect.center(), egui::vec2(40.0, 4.0));
+            ui.painter().rect_filled(handle, 2.0, color);
+            if response.hovered() {
+                ctx.set_cursor_icon(egui::CursorIcon::Grab);
+            }
+        });
+}
+
 fn size_drag(value: &mut f32) -> egui::DragValue<'_> {
     egui::DragValue::new(value).speed(4.0).range(240.0..=1600.0)
 }
@@ -736,7 +767,7 @@ impl KwickApp {
         self.view = View::Search;
         self.hotkey_draft = self.config.hotkey.clone();
         self.settings_status = None;
-        self.resize(ctx, egui::vec2(self.config.width, self.config.height));
+        // The size is set by the next frame, once the results are laid out.
     }
 
     fn resize(&mut self, ctx: &egui::Context, size: egui::Vec2) {
@@ -842,12 +873,11 @@ impl KwickApp {
             .collect();
     }
 
-    fn close_settings(&mut self, ctx: &egui::Context) {
+    fn close_settings(&mut self) {
         self.flush_settings();
         self.view = View::Search;
         self.query.clear();
         self.needs_search = true;
-        self.resize(ctx, egui::vec2(self.config.width, self.config.height));
     }
 
     /// Write pending settings changes to config.toml and refresh the index.
@@ -892,7 +922,7 @@ impl KwickApp {
         self.hotkey_notice = notice;
     }
 
-    fn settings_ui(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+    fn settings_ui(&mut self, ui: &mut egui::Ui) {
         let mut edits = Edits::default();
         let mut close = false;
 
@@ -1074,7 +1104,7 @@ impl KwickApp {
             self.flush_settings();
         }
         if close {
-            self.close_settings(ctx);
+            self.close_settings();
         }
     }
 
@@ -1717,12 +1747,14 @@ impl eframe::App for KwickApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
 
+        grip_bar(ctx);
+
         // Settings view: only Escape is claimed, so the widgets keep the rest.
         if self.view == View::Settings {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-                self.close_settings(ctx);
+                self.close_settings();
             } else {
-                egui::CentralPanel::default().show(ctx, |ui| self.settings_ui(ctx, ui));
+                egui::CentralPanel::default().show(ctx, |ui| self.settings_ui(ui));
                 return;
             }
         }
@@ -1814,6 +1846,8 @@ impl eframe::App for KwickApp {
         let mut clicked: Option<usize> = None;
         let mut panel_clicked: Option<usize> = None;
         let mut menu_action: Option<(Item, Action)> = None;
+        // Height the window needs to show everything without scrolling.
+        let mut fit_height: Option<f32> = None;
 
         egui::CentralPanel::default().show(ctx, |ui| {
             if !self.pages.is_empty() {
@@ -1882,7 +1916,7 @@ impl eframe::App for KwickApp {
                         .size(11.0),
                 );
                 ui.add_space(2.0);
-                egui::ScrollArea::vertical()
+                let out = egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         for (i, sub) in panel.actions.iter().enumerate() {
@@ -1929,10 +1963,11 @@ impl eframe::App for KwickApp {
                                 .size(10.0),
                         );
                     });
+                fit_height = Some(out.inner_rect.top() + out.content_size.y + PANEL_MARGIN);
                 return;
             }
 
-            egui::ScrollArea::vertical()
+            let out = egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     for (i, item) in results.iter().enumerate() {
@@ -2038,7 +2073,16 @@ impl eframe::App for KwickApp {
                         }
                     }
                 });
+            fit_height = Some(out.inner_rect.top() + out.content_size.y + PANEL_MARGIN);
         });
+
+        // Shrink to the results; `config.height` is the most it grows to.
+        // The preview pane keeps the full height.
+        let height = match fit_height {
+            Some(fit) if !preview_on => fit.ceil().min(self.config.height),
+            _ => self.config.height,
+        };
+        self.resize(ctx, egui::vec2(self.config.width, height));
 
         // The results may have changed while the preview was drawn from the
         // old ones; draw again with the new selection.
